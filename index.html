@@ -393,7 +393,7 @@ const TABS = [
 ];
 const SUBS = {
   'giao-an':'16 bài kỹ thuật cơ bản. Mỗi bài ghi số buổi đã tập.',
-  'lich':'Lịch học nhóm và cá nhân: ngày, giờ, địa điểm. Thành viên và thầy đặt buổi nhóm; thầy, admin hoặc người đặt được sửa, chuyển, huỷ.',
+  'lich':'Lịch học nhóm và cá nhân: ngày, giờ, địa điểm. Thành viên và thầy đặt buổi nhóm hoặc cá nhân; thầy, admin hoặc người đặt được sửa, chuyển, huỷ.',
   'nhom':'Tiền mỗi buổi = đơn giá/giờ × số giờ, chia đều cho người có tick. Mỗi thành viên tự tick tên mình.',
   'ca-nhan':'Buổi học riêng: tính như học nhóm, chia cho người có tick.',
   'chi-chung':'Các khoản chi chung, chia đều cho những người được chọn. Admin ghi và sửa.',
@@ -607,7 +607,7 @@ function viewSchedule(){
     <div class="seg">${seg('sched','upcoming','Sắp tới')}${seg('sched','past','Đã qua')}${seg('sched','all','Tất cả')}</div>
     <div class="seg">${seg('schedKind','all','Tất cả')}${seg('schedKind','nhom','Nhóm')}${seg('schedKind','ca_nhan','Cá nhân')}</div>
     <div class="grow" style="flex:1"></div>
-    ${canBook() ? `<button class="btn" onclick="sessionModal(null,'new','nhom')">+ Đặt buổi nhóm</button>` : ''}${isAdmin() ? `<button class="btn orange" onclick="sessionModal(null,'new','ca_nhan')">+ Buổi cá nhân</button>` : ''}
+    ${canBook() ? `<button class="btn" onclick="sessionModal(null,'new','nhom')">+ Đặt buổi nhóm</button>` : ''}${canBook() ? `<button class="btn orange" onclick="sessionModal(null,'new','ca_nhan')">+ Đặt buổi cá nhân</button>` : ''}
   </div>`;
   if (!list.length) return html + `<div class="empty">${F.sched==='upcoming' ? 'Chưa có buổi nào sắp tới.' : 'Chưa có buổi nào.'}${canBook() ? ' Bấm “+ Đặt buổi nhóm” để thêm.' : ' Chọn tên của bạn để đặt lịch.'}</div>`;
   let wk = '';
@@ -689,7 +689,7 @@ function viewTable(kind){
   let html = `<div class="toolbar">${monthSel(key)}
     <span class="badge ${kind==='nhom'?'b-nhom':'b-cn'}" style="font-size:.9em">Đơn giá hiện tại: ${vnd(rate)}/giờ</span>
     <div style="flex:1"></div>
-    ${(kind==='nhom' ? canBook() : isAdmin()) ? `<button class="btn ${kind==='nhom'?'':'orange'}" onclick="sessionModal(null,'new','${kind}')">+ ${kind==='nhom'?'Đặt buổi nhóm':'Thêm buổi cá nhân'}</button>` : ''}</div>
+    ${canBook() ? `<button class="btn ${kind==='nhom'?'':'orange'}" onclick="sessionModal(null,'new','${kind}')">+ ${kind==='nhom'?'Đặt buổi nhóm':'Đặt buổi cá nhân'}</button>` : ''}</div>
   ${!me && !isAdmin() ? `<p class="hint">👉 Bấm <b>“Chọn tên của bạn”</b> ở góc trên để tự tick vào cột của mình.</p>` : ''}`;
   if (!list.length) return html + `<div class="empty">Chưa có buổi ${kind==='nhom'?'học nhóm':'học cá nhân'} nào${F[key]!=='all'?' trong tháng này':''}.${canBook() ? ' Bấm nút “+” ở trên để tạo.' : ''}</div>`;
   html += `<div class="tbl-wrap"><table class="grid">
@@ -726,7 +726,7 @@ function sessionModal(id, mode, kind){
   const title = mode === 'new' ? `${isAdmin() ? 'Thêm' : 'Đặt'} buổi ${k==='nhom'?'học nhóm':'học cá nhân'}` : mode === 'move' ? 'Chuyển buổi sang ngày/giờ khác' : 'Sửa buổi học';
   const ls = D.settings.lessons || [];
   openDlg(title, `
-    ${mode !== 'move' && isAdmin() ? `<div class="fld"><label>Loại buổi</label><div class="seg" id="mKind">
+    ${mode !== 'move' && (isAdmin() || !id) ? `<div class="fld"><label>Loại buổi</label><div class="seg" id="mKind">
       <button type="button" aria-pressed="${k==='nhom'}" onclick="MS.kind='nhom';this.parentNode.children[1].setAttribute('aria-pressed',false);this.setAttribute('aria-pressed',true);document.getElementById('mPreBox').hidden=true">Học nhóm</button>
       <button type="button" aria-pressed="${k==='ca_nhan'}" onclick="MS.kind='ca_nhan';this.parentNode.children[0].setAttribute('aria-pressed',false);this.setAttribute('aria-pressed',true);document.getElementById('mPreBox').hidden=${!!id}">Học cá nhân</button></div></div>` : ''}
     <div class="grid3">
