@@ -460,9 +460,14 @@ async function load(){
 }
 
 /* ---------------- tính tiền ---------------- */
+function nowVN(){ // 'YYYY-MM-DD HH:MM' giờ Việt Nam
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
 function calc(s){
   const h = hrs(s), cost = Math.round(s.rate * h), att = s.att.map(a => a.m), n = att.length;
-  const state = s.status === 'huy' ? 'huy' : (s.day > D.today ? 'future' : 'done');
+  const nw = nowVN(), st = s.day + ' ' + s.t_start, en = s.day + ' ' + s.t_end;
+  const state = s.status === 'huy' ? 'huy' : (nw < st ? 'future' : nw < en ? 'live' : 'done');
   return {h, cost, att, n, per: n ? Math.round(cost / n) : 0, state, billable: state === 'done' && n > 0};
 }
 const inPeriod = (d, p) => p === 'all' || monthOf(d) === p;
@@ -571,7 +576,7 @@ function viewLessons(){
 /* ---------------- Sheet 2: Lịch ---------------- */
 function weekKey(d){ const dt = pd(d); const k = (dt.getDay() + 6) % 7; dt.setDate(dt.getDate() - k); return iso(dt); }
 function statusBadges(s, c){
-  let b = c.state === 'huy' ? '<span class="badge b-huy">Đã huỷ</span>' : c.state === 'future' ? '<span class="badge b-future">Dự kiến</span>' : '<span class="badge b-done">Đã học</span>';
+  let b = c.state === 'huy' ? '<span class="badge b-huy">Đã huỷ</span>' : c.state === 'future' ? '<span class="badge b-future">Dự kiến</span>' : c.state === 'live' ? '<span class="badge b-move">Đang học</span>' : '<span class="badge b-done">Đã học</span>';
   if (s.moved_from) b += ' <span class="badge b-move">Đã chuyển</span>';
   if (s.locked) b += ' <span class="badge b-lock" title="Admin đã chốt: thành viên không tự tick được nữa">🔒 Đã chốt</span>';
   return b;
@@ -650,7 +655,7 @@ function viewTable(kind){
     return `<tr class="st-${c.state}">
       <td class="stk dt"><b>${DOW[dt.getDay()]} ${ddmm(s.day)}</b>${s.locked?' 🔒':''}<small>${s.t_start}–${s.t_end} · ${fmtH(c.h)}</small><small>📍 ${esc(s.location||'—')}</small>
         <span class="mob">${c.state==='huy' ? 'Không tính tiền' : vndS(c.cost) + ' đ · ' + (c.n ? c.n + ' người' : 'chưa ai')}</span>
-        ${c.state==='huy'?'<span class="badge b-huy">Huỷ</span>':c.state==='future'?'<span class="badge b-future">Dự kiến</span>':''}</td>
+        ${c.state==='huy'?'<span class="badge b-huy">Huỷ</span>':c.state==='future'?'<span class="badge b-future">Dự kiến</span>':c.state==='live'?'<span class="badge b-move">Đang học</span>':''}</td>
       <td class="r money hide-m">${vndS(s.rate)}</td>
       <td class="r money hide-m"><b>${c.state==='huy' ? '0' : vndS(c.cost)}</b></td>
       ${cells}
@@ -675,7 +680,7 @@ function viewTable(kind){
       ${mem.map(m => `<td class="mcell r money" style="${cvar(m)}">${vndS(tot[m.id].v)}<span class="amt">${tot[m.id].n} buổi</span></td>`).join('')}
       <td></td><td class="r money" title="Tiền gửi thầy">Gửi thầy<br>${vndS(sumCost)}</td>${isAdmin()?'<td></td>':''}</tr></tfoot>
   </table></div>
-  <p class="hint">Buổi “Dự kiến” (chưa tới ngày) chưa cộng vào tiền; tick lúc đó là đăng ký trước. Buổi huỷ không tính tiền. Tổng cuối bảng chỉ cộng buổi đã học.</p>`;
+  <p class="hint">Buổi “Dự kiến” (chưa tới giờ học) và “Đang học” chưa cộng vào tiền; tick lúc đó là đăng ký trước. Buổi huỷ không tính tiền. Tổng cuối bảng chỉ cộng buổi đã học.</p>`;
   return html;
 }
 async function tick(sid, mid, on){
@@ -1019,6 +1024,7 @@ async function doLogin(){
   TAB = TABS.some(t => t.id === h) ? h : (localStorage.getItem(LS.tab) || 'lich');
   await load();
   window.addEventListener('hashchange', () => { const x = location.hash.slice(1); if (x && x !== TAB) go(x); });
+  setInterval(() => { if (!$('#dlg').open && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) render(); }, 60000);
   const refresh = () => { if (document.visibilityState === 'visible' && !$('#dlg').open && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) load(); };
   setInterval(refresh, 45000);
   document.addEventListener('visibilitychange', refresh);
