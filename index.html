@@ -321,6 +321,12 @@ dialog::backdrop{background:rgba(30,12,55,.45)}
 @media (max-width:900px){
   body{font-size:16px}
   main{padding:0 12px 60px}
+  .who-grid{grid-template-columns:1fr 1fr;gap:8px}
+  .who-grid button{padding:10px;font-size:.95em;gap:8px;min-width:0;overflow-wrap:anywhere;text-align:left}
+  .dlg-f{gap:8px}
+  .dlg-f > div[style*="flex:1"]{display:none}
+  .dlg-f .btn{flex:1 1 30%;padding:8px 10px}
+  .dlg-b{padding:14px 16px}
   .topbar{position:static;padding:12px 0 6px}
   .topbar h1{font-size:1.3em}
   .sess{grid-template-columns:68px minmax(0,1fr);gap:12px;padding:12px}
@@ -369,7 +375,6 @@ const LS = {me:'ping_me', tok:'ping_tok', tab:'ping_tab', seen:'ping_seen'};
 
 let D = null;                         // dữ liệu từ máy chủ
 let TOK = localStorage.getItem(LS.tok) || '';
-let ME = localStorage.getItem(LS.me) || '';   // id thành viên ('' = chưa chọn, 'view' = chỉ xem)
 let TAB = 'lich';
 const F = {sched:'upcoming', schedKind:'all', nhom:'all', ca_nhan:'all', exp:'all', sum:'all'};
 
@@ -384,8 +389,8 @@ const TABS = [
 ];
 const SUBS = {
   'giao-an':'16 bài kỹ thuật cơ bản. Mỗi bài ghi số buổi đã tập.',
-  'lich':'Lịch học nhóm và cá nhân: ngày, giờ, địa điểm. Admin thêm, sửa, chuyển hoặc huỷ buổi.',
-  'nhom':'Tiền mỗi buổi = đơn giá/giờ × số giờ, chia đều cho người tham gia (có tick). Admin tick điểm danh.',
+  'lich':'Lịch học nhóm và cá nhân: ngày, giờ, địa điểm. Thành viên và thầy đặt buổi nhóm; thầy, admin hoặc người đặt được sửa, chuyển, huỷ.',
+  'nhom':'Tiền mỗi buổi = đơn giá/giờ × số giờ, chia đều cho người có tick. Mỗi thành viên tự tick tên mình.',
   'ca-nhan':'Buổi học riêng: tính như học nhóm, chia cho người có tick.',
   'chi-chung':'Các khoản chi chung, chia đều cho những người được chọn. Admin ghi và sửa.',
   'tong-hop':'Tự cộng sau mỗi buổi: tiền của từng người, tiền gửi thầy, đã nộp và còn phải nộp.',
@@ -404,7 +409,7 @@ const ERR = {
   admin_only:'Chỉ admin làm được việc này. Hãy đăng nhập admin.', locked:'Buổi này admin đã chốt. Nhờ admin sửa giúp.',
   cancelled:'Buổi này đã huỷ.', no_split:'Chọn ít nhất 1 người để chia.', no_title:'Ghi nội dung khoản chi.',
   bad_amount:'Số tiền không hợp lệ.', not_allowed:'Chỉ người ghi khoản này (hoặc admin) được sửa. Khoản đã chốt thì chỉ admin sửa.',
-  no_name:'Nhập tên thành viên.', no_session:'Không tìm thấy buổi học (có thể đã bị xoá).', no_expense:'Không tìm thấy khoản chi.'
+  no_name:'Nhập tên thành viên.', coach_no_tick:'Tài khoản thầy không tick điểm danh.', no_account:'Tài khoản này chưa có mật khẩu. Nhờ admin đặt mật khẩu.', login_needed:'Hãy đăng nhập trước.', own_only:'Chỉ tick được tên của bạn.', not_owner:'Chỉ người đặt buổi (hoặc admin) được sửa buổi này.', pw_short4:'Mật khẩu cần ít nhất 4 ký tự.', no_session:'Không tìm thấy buổi học (có thể đã bị xoá).', no_expense:'Không tìm thấy khoản chi.'
 };
 
 /* ---------------- tiện ích ---------------- */
@@ -433,7 +438,11 @@ const cvar = m => `--c:${m.color};--fg:${fg(m.color)}`;
 const M = id => D.members.find(m => m.id == id);
 const chip = id => { const m = M(id); return m ? `<span class="chip" style="${cvar(m)}">${esc(m.name)}</span>` : ''; };
 const isAdmin = () => !!(D && D.is_admin);
-const meId = () => (ME && ME !== 'view') ? Number(ME) : null;
+const meId = () => (D && D.me && D.me.id) ? Number(D.me.id) : null;
+const isCoach = m => m && m.role === 'coach';
+const payers = () => D.members.filter(m => !isCoach(m));          // người đóng tiền (không gồm thầy)
+const canBook = () => isAdmin() || !!meId();
+const ownsSess = s => isAdmin() || (meId() && (isCoach(M(meId())) || (s.created_by === meId() && !s.locked)));
 function toast(msg, err){ const t = $('#toast'); t.textContent = msg; t.className = err ? 'show err' : 'show'; clearTimeout(toast._t); toast._t = setTimeout(() => t.className = '', 2800); }
 
 /* ---------------- API ---------------- */
@@ -445,7 +454,7 @@ async function api(a, p = {}){
   let j = null; try { j = await r.json(); } catch(e) {}
   if (!r.ok){
     const code = (j && j.message) || 'Lỗi kết nối';
-    if (code === 'admin_only' && TOK){ TOK = ''; localStorage.removeItem(LS.tok); }
+
     throw new Error(ERR[code] || code);
   }
   return j;
@@ -455,7 +464,7 @@ async function act(a, p, okMsg){
   catch(e){ toast(e.message, true); throw e; }
 }
 async function load(){
-  try { D = await api('load'); if (TOK && !D.is_admin){ TOK=''; localStorage.removeItem(LS.tok); } render(); }
+  try { D = await api('load'); if (TOK && !D.me){ TOK=''; localStorage.removeItem(LS.tok); } render(); }
   catch(e){ $('#view').innerHTML = `<div class="empty">Không tải được dữ liệu: ${esc(e.message)}<br><button class="btn" onclick="load()">Thử lại</button></div>`; }
 }
 
@@ -465,15 +474,16 @@ function nowVN(){ // 'YYYY-MM-DD HH:MM' giờ Việt Nam
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 function calc(s){
-  const h = hrs(s), cost = Math.round(s.rate * h), att = s.att.map(a => a.m), n = att.length;
+  const h = hrs(s), cost = Math.round(s.rate * h), att = s.att.map(a => a.m).filter(id => !isCoach(M(id))), n = att.length;
+  const coachOk = s.att.some(a => isCoach(M(a.m)));
   const nw = nowVN(), st = s.day + ' ' + s.t_start, en = s.day + ' ' + s.t_end;
   const state = s.status === 'huy' ? 'huy' : (nw < st ? 'future' : nw < en ? 'live' : 'done');
-  return {h, cost, att, n, per: n ? Math.round(cost / n) : 0, state, billable: state === 'done' && n > 0};
+  return {h, cost, att, n, coachOk, per: n ? Math.round(cost / n) : 0, state, billable: state === 'done' && n > 0};
 }
 const inPeriod = (d, p) => p === 'all' || monthOf(d) === p;
 function ledger(period){
   const L = {};
-  D.members.forEach(m => L[m.id] = {nhom:0, nN:0, cn:0, nC:0, share:0, ung:0, paid:0, items:[]});
+  payers().forEach(m => L[m.id] = {nhom:0, nN:0, cn:0, nC:0, share:0, ung:0, paid:0, items:[]});
   let coach = 0, coachN = 0, coachH = 0, expTotal = 0;
   D.sessions.forEach(s => {
     if (!inPeriod(s.day, period)) return;
@@ -521,7 +531,10 @@ function renderNav(){
   $("#rail-nav").innerHTML = html;
 }
 function renderWho(){
-  $('#who').innerHTML = isAdmin() ? `<button class="pill admin-on" onclick="go('cai-dat')">🔑 Admin</button>` : `<button class="pill" onclick="loginModal()">🔑 Admin</button>`;
+  const me = meId() && M(meId());
+  $('#who').innerHTML = isAdmin() ? `<button class="pill admin-on" onclick="go('cai-dat')">🔑 Admin</button><button class="pill" onclick="logout()">Đăng xuất</button>`
+    : me ? `<button class="pill" onclick="myModal()"><span class="dot" style="--c:${me.color}"></span><b>${esc(me.name)}</b></button>`
+    : `<button class="pill admin-on" onclick="loginModal()">👤 Đăng nhập</button>`;
 }
 function go(id){
   if (!TABS.some(t => t.id === id) || (id === 'cai-dat' && !isAdmin())) id = 'lich';
@@ -590,9 +603,9 @@ function viewSchedule(){
     <div class="seg">${seg('sched','upcoming','Sắp tới')}${seg('sched','past','Đã qua')}${seg('sched','all','Tất cả')}</div>
     <div class="seg">${seg('schedKind','all','Tất cả')}${seg('schedKind','nhom','Nhóm')}${seg('schedKind','ca_nhan','Cá nhân')}</div>
     <div class="grow" style="flex:1"></div>
-    ${isAdmin() ? `<button class="btn" onclick="sessionModal(null,'new','nhom')">+ Buổi nhóm</button><button class="btn orange" onclick="sessionModal(null,'new','ca_nhan')">+ Buổi cá nhân</button>` : ''}
+    ${canBook() ? `<button class="btn" onclick="sessionModal(null,'new','nhom')">+ Đặt buổi nhóm</button>` : ''}${isAdmin() ? `<button class="btn orange" onclick="sessionModal(null,'new','ca_nhan')">+ Buổi cá nhân</button>` : ''}
   </div>`;
-  if (!list.length) return html + `<div class="empty">${F.sched==='upcoming' ? 'Chưa có buổi nào sắp tới.' : 'Chưa có buổi nào.'}${isAdmin() ? ' Bấm “+ Buổi nhóm” để thêm.' : ' Admin sẽ thêm lịch tại đây.'}</div>`;
+  if (!list.length) return html + `<div class="empty">${F.sched==='upcoming' ? 'Chưa có buổi nào sắp tới.' : 'Chưa có buổi nào.'}${canBook() ? ' Bấm “+ Đặt buổi nhóm” để thêm.' : ' Đăng nhập để đặt lịch.'}</div>`;
   let wk = '';
   list.forEach(s => {
     const k = weekKey(s.day);
@@ -603,14 +616,17 @@ function viewSchedule(){
 }
 function sessCard(s){
   const c = calc(s), dt = pd(s.day), ls = D.settings.lessons || [];
-  const me = meId(), mine = me && c.att.includes(me);
-  const canSelf = me && c.state !== 'huy' && !s.locked;
+  const me = meId(), mine = !!me && s.att.some(x => x.m === me);
+  const canSelf = me && !isCoach(M(me)) && c.state !== 'huy' && !s.locked;
   let act = '';
-  if (isAdmin()){
+  if (canSelf && c.state !== 'done') act += `<button class="btn sm ${mine?'ghost':'green'}" onclick="tick(${s.id},${me},${!mine})">${mine ? 'Huỷ đăng ký' : '✋ Tôi tham gia'}</button>`;
+  else if (canSelf && !mine) act += `<button class="btn sm green" onclick="tick(${s.id},${me},true)">✓ Tôi đã tham gia</button>`;
+  if (ownsSess(s)){
     act += `<button class="btn sm ghost" onclick="sessionModal(${s.id},'edit')">Sửa</button>`;
     if (c.state !== 'huy') act += `<button class="btn sm ghost" onclick="sessionModal(${s.id},'move')">Chuyển</button><button class="btn sm danger" onclick="setStatus(${s.id},'huy')">Huỷ</button>`;
     else act += `<button class="btn sm ghost" onclick="setStatus(${s.id},'du_kien')">Khôi phục</button>`;
   }
+  const by = s.created_by && M(s.created_by);
   return `<article class="sess k-${s.kind} st-${c.state}">
     <div class="date"><b>${DOW[dt.getDay()]}</b><span>${ddmm(s.day)}</span><small>${s.day.slice(0,4)}</small></div>
     <div>
@@ -620,6 +636,7 @@ function sessCard(s){
       ${(s.lessons||[]).length ? `<div class="les">📘 Nội dung: ${s.lessons.map(i => `<b>${i}</b>. ${esc(ls[i-1]||'')}`).join(' · ')}</div>` : ''}
       ${(s.moved_from || s.note) ? `<div class="note">${esc([s.moved_from, s.note].filter(Boolean).join(' '))}</div>` : ''}
       <div class="people chips">${c.att.length ? c.att.map(chip).join('') : `<span class="hint">${s.kind==='nhom' ? 'Chưa ai đăng ký' : 'Chưa chọn người học'}</span>`}</div>
+      ${by ? `<div class="hint" style="font-size:.8em;margin-top:4px">Đặt bởi ${esc(by.name)}</div>` : ''}
     </div>
     <div class="act">${act}</div>
   </article>`;
@@ -635,7 +652,7 @@ function viewTable(kind){
   let list = D.sessions.filter(s => s.kind === kind && inPeriod(s.day, F[key]));
   const visIds = new Set(D.members.filter(m => m.active).map(m => m.id));
   list.forEach(s => s.att.forEach(a => visIds.add(a.m)));
-  const mem = D.members.filter(m => visIds.has(m.id));
+  const mem = D.members.filter(m => visIds.has(m.id) && !isCoach(m));
   const me = meId();
   const tot = {}; mem.forEach(m => tot[m.id] = {v:0, n:0});
   let sumCost = 0, sumH = 0, nDone = 0;
@@ -643,13 +660,13 @@ function viewTable(kind){
     const c = calc(s), dt = pd(s.day);
     if (c.billable){ sumCost += c.cost; sumH += c.h; nDone++; }
     const cells = mem.map(m => {
-      const on = c.att.includes(m.id);
+      const on = s.att.some(x => x.m === m.id);
       const a = s.att.find(x => x.m === m.id);
-      if (on && c.billable){ tot[m.id].v += c.per; tot[m.id].n++; }
-      const can = c.state !== 'huy' && isAdmin();
-      const tip = on ? `${m.name}: có tham gia` : (can ? `Bấm để tick ${m.name}` : 'Chỉ admin tick');
+      if (on && c.billable && !isCoach(m)){ tot[m.id].v += c.per; tot[m.id].n++; } else if (on && isCoach(m) && c.state === 'done') tot[m.id].n++;
+      const can = c.state !== 'huy' && (isAdmin() || (me === m.id && !s.locked));
+      const tip = on ? `${m.name}: đã tick${a && a.by ? ' (bởi ' + a.by + ')' : ''}` : (can ? `Bấm để tick ${m.name}` : (s.locked ? 'Buổi đã chốt' : (me ? 'Chỉ tick được tên của bạn' : 'Đăng nhập để tick')));
       return `<td class="mcell ${on?'on':''}" style="${cvar(m)}"><button class="tick ${me===m.id?'mine':''}" aria-pressed="${on}" ${can?'':'disabled'} title="${esc(tip)}" aria-label="${esc(m.name)} ${ddmm(s.day)}"
-        onclick="tick(${s.id},${m.id},${!on})">${on?'✓':''}</button>${on && c.state!=='huy' ? `<span class="amt">${vndS(c.per)}</span>` : ''}</td>`;
+        onclick="tick(${s.id},${m.id},${!on})">${on?'✓':''}</button>${on && c.state!=='huy' ? `<span class="amt">${isCoach(m) ? 'Đã dạy' : vndS(c.per)}</span>` : ''}</td>`;
     }).join('');
     return `<tr class="st-${c.state}">
       <td class="stk dt"><b>${DOW[dt.getDay()]} ${ddmm(s.day)}</b>${s.locked?' 🔒':''}<small>${s.t_start}–${s.t_end} · ${fmtH(c.h)}</small><small>📍 ${esc(s.location||'—')}</small>
@@ -668,22 +685,23 @@ function viewTable(kind){
   let html = `<div class="toolbar">${monthSel(key)}
     <span class="badge ${kind==='nhom'?'b-nhom':'b-cn'}" style="font-size:.9em">Đơn giá hiện tại: ${vnd(rate)}/giờ</span>
     <div style="flex:1"></div>
-    ${isAdmin() ? `<button class="btn ${kind==='nhom'?'':'orange'}" onclick="sessionModal(null,'new','${kind}')">+ Thêm buổi ${kind==='nhom'?'nhóm':'cá nhân'}</button>` : ''}</div>`;
-  if (!list.length) return html + `<div class="empty">Chưa có buổi ${kind==='nhom'?'học nhóm':'học cá nhân'} nào${F[key]!=='all'?' trong tháng này':''}.${isAdmin() ? ' Bấm “+ Thêm buổi” để tạo.' : ''}</div>`;
+    ${(kind==='nhom' ? canBook() : isAdmin()) ? `<button class="btn ${kind==='nhom'?'':'orange'}" onclick="sessionModal(null,'new','${kind}')">+ ${kind==='nhom'?'Đặt buổi nhóm':'Thêm buổi cá nhân'}</button>` : ''}</div>
+  ${!me && !isAdmin() ? `<p class="hint">👉 Bấm <b>“Đăng nhập”</b> ở góc trên để tự tick vào cột của mình.</p>` : ''}`;
+  if (!list.length) return html + `<div class="empty">Chưa có buổi ${kind==='nhom'?'học nhóm':'học cá nhân'} nào${F[key]!=='all'?' trong tháng này':''}.${canBook() ? ' Bấm nút “+” ở trên để tạo.' : ''}</div>`;
   html += `<div class="tbl-wrap"><table class="grid">
     <thead><tr><th class="stk">Buổi học</th><th class="hide-m">Đơn giá/giờ</th><th class="hide-m">Tổng tiền</th>
-      ${mem.map(m => `<th class="m" data-m="${m.id}" style="${cvar(m)}">${esc(m.name)}${m.active?'':' (nghỉ)'}</th>`).join('')}
+      ${mem.map(m => `<th class="m" data-m="${m.id}" style="${cvar(m)}">${esc(m.name)}${isCoach(m)?'<br><small style="font-weight:400">xác nhận dạy</small>':''}${m.active?'':' (nghỉ)'}</th>`).join('')}
       <th>Số người</th><th>Mỗi người</th>${isAdmin()?'<th>Sửa</th>':''}</tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr><td class="stk">Cộng ${nDone} buổi đã học · ${fmtH(sumH)}<span class="mob">${vndS(sumCost)} đ</span></td><td class="hide-m"></td><td class="r money hide-m">${vndS(sumCost)}</td>
-      ${mem.map(m => `<td class="mcell r money" style="${cvar(m)}">${vndS(tot[m.id].v)}<span class="amt">${tot[m.id].n} buổi</span></td>`).join('')}
+      ${mem.map(m => `<td class="mcell r money" style="${cvar(m)}">${isCoach(m) ? '' : vndS(tot[m.id].v)}<span class="amt">${tot[m.id].n} buổi</span></td>`).join('')}
       <td></td><td class="r money" title="Tiền gửi thầy">Gửi thầy<br>${vndS(sumCost)}</td>${isAdmin()?'<td></td>':''}</tr></tfoot>
   </table></div>
   <p class="hint">Buổi “Dự kiến” (chưa tới giờ học) và “Đang học” chưa cộng vào tiền; tick lúc đó là đăng ký trước. Buổi huỷ không tính tiền. Tổng cuối bảng chỉ cộng buổi đã học.</p>`;
   return html;
 }
 async function tick(sid, mid, on){
-  if (!isAdmin()){ toast('Chỉ admin được tick.', true); return; }
+  if (!isAdmin() && meId() !== mid){ toast(meId() ? 'Chỉ tick được tên của bạn.' : 'Hãy đăng nhập để tick.', true); return; }
   const s = D.sessions.find(x => x.id === sid);
   if (s){ if (on){ if (!s.att.some(a => a.m === mid)) s.att.push({m:mid, by:''}); } else s.att = s.att.filter(a => a.m !== mid); render(); }
   const me = meId() && M(meId());
@@ -701,10 +719,10 @@ function sessionModal(id, mode, kind){
   const locs = [...new Set(D.sessions.map(x => x.location).filter(Boolean))];
   const v = s || {day: D.today, t_start: last ? last.t_start : '18:00', t_end: last ? last.t_end : '19:30', location: last ? last.location : '',
                   rate: k === 'nhom' ? D.settings.rate_nhom : D.settings.rate_ca_nhan, note:'', locked:false};
-  const title = mode === 'new' ? `Thêm buổi ${k==='nhom'?'học nhóm':'học cá nhân'}` : mode === 'move' ? 'Chuyển buổi sang ngày/giờ khác' : 'Sửa buổi học';
+  const title = mode === 'new' ? `${isAdmin() ? 'Thêm' : 'Đặt'} buổi ${k==='nhom'?'học nhóm':'học cá nhân'}` : mode === 'move' ? 'Chuyển buổi sang ngày/giờ khác' : 'Sửa buổi học';
   const ls = D.settings.lessons || [];
   openDlg(title, `
-    ${mode !== 'move' ? `<div class="fld"><label>Loại buổi</label><div class="seg" id="mKind">
+    ${mode !== 'move' && isAdmin() ? `<div class="fld"><label>Loại buổi</label><div class="seg" id="mKind">
       <button type="button" aria-pressed="${k==='nhom'}" onclick="MS.kind='nhom';this.parentNode.children[1].setAttribute('aria-pressed',false);this.setAttribute('aria-pressed',true);document.getElementById('mPreBox').hidden=true">Học nhóm</button>
       <button type="button" aria-pressed="${k==='ca_nhan'}" onclick="MS.kind='ca_nhan';this.parentNode.children[0].setAttribute('aria-pressed',false);this.setAttribute('aria-pressed',true);document.getElementById('mPreBox').hidden=${!!id}">Học cá nhân</button></div></div>` : ''}
     <div class="grid3">
@@ -714,15 +732,15 @@ function sessionModal(id, mode, kind){
     </div>
     <div class="grid2">
       <div class="fld"><label>Địa điểm</label><input class="inp" id="mLoc" list="locs" value="${esc(v.location)}" placeholder="VD: Sân bóng bàn toà S1"><datalist id="locs">${locs.map(l => `<option value="${esc(l)}">`).join('')}</datalist></div>
-      ${mode !== 'move' ? `<div class="fld"><label>Đơn giá / giờ (đ)</label><input class="inp" type="number" min="0" step="1000" id="mRate" value="${v.rate}"></div>` : '<div></div>'}
+      ${mode !== 'move' && isAdmin() ? `<div class="fld"><label>Đơn giá / giờ (đ)</label><input class="inp" type="number" min="0" step="1000" id="mRate" value="${v.rate}"></div>` : '<div></div>'}
     </div>
     ${mode !== 'move' ? `
     <div class="fld"><label>Nội dung (bài trong giáo án)</label><div class="lpick" id="mLes">${ls.map((t,i) => `<button type="button" title="${esc(t)}" aria-pressed="${MS.lessons.includes(i+1)}" onclick="togLes(${i+1},this)">${i+1}</button>`).join('')}</div>
       <div class="hint" id="mLesTxt"></div></div>
-    <div class="fld" id="mPreBox" ${(!id && k==='ca_nhan') ? '' : 'hidden'}><label>Người học (đăng ký sẵn)</label><div class="chips">${D.members.filter(m=>m.active).map(m => `<span class="chip pick" role="button" tabindex="0" style="${cvar(m)}" aria-pressed="false" onclick="togPre(${m.id},this)">${esc(m.name)}</span>`).join('')}</div></div>
+    <div class="fld" id="mPreBox" ${(!id && k==='ca_nhan') ? '' : 'hidden'}><label>Người học (đăng ký sẵn)</label><div class="chips">${payers().filter(m=>m.active).map(m => `<span class="chip pick" role="button" tabindex="0" style="${cvar(m)}" aria-pressed="false" onclick="togPre(${m.id},this)">${esc(m.name)}</span>`).join('')}</div></div>
     <div class="fld"><label>Ghi chú</label><input class="inp" id="mNote" value="${esc(v.note)}" placeholder="VD: mang thêm bóng"></div>
-    ${!id ? `<div class="fld"><label>Lặp lại hằng tuần</label><select class="sel" id="mRep">${[0,1,2,3,4,5,7,11].map(n => `<option value="${n}">${n ? 'Thêm ' + n + ' tuần tiếp theo (cùng thứ, cùng giờ)' : 'Không lặp'}</option>`).join('')}</select></div>` : ''}
-    <label class="check"><input type="checkbox" id="mLock" ${v.locked?'checked':''}> Chốt buổi (thành viên không tự tick/bỏ tick nữa, chỉ admin sửa)</label>
+    ${!id ? `<div class="fld"><label>Lặp lại hằng tuần</label><select class="sel" id="mRep">${(isAdmin() ? [0,1,2,3,4,5,7,11] : [0,1,2,3,4]).map(n => `<option value="${n}">${n ? 'Thêm ' + n + ' tuần tiếp theo (cùng thứ, cùng giờ)' : 'Không lặp'}</option>`).join('')}</select></div>` : ''}
+    ${isAdmin() ? `<label class="check"><input type="checkbox" id="mLock" ${v.locked?'checked':''}> Chốt buổi (thành viên không tự tick/bỏ tick nữa, chỉ admin sửa)</label>` : ''}
     ` : `<p class="hint">Lịch sẽ ghi “Chuyển từ ${s ? ddmm(s.day) + ' ' + s.t_start : ''}” để cả lớp biết. Người đã đăng ký giữ nguyên.</p>`}
   `, `${id && mode==='edit' ? `<button class="btn danger" onclick="delSession(${id})">Xoá buổi</button><div style="flex:1"></div>` : ''}
       <button class="btn ghost" onclick="closeDlg()">Đóng</button><button class="btn" onclick="saveSession()">Lưu</button>`);
@@ -738,7 +756,8 @@ async function saveSession(){
   if (toMin(p.t_end) <= toMin(p.t_start)) return toast('Giờ kết thúc phải sau giờ bắt đầu.', true);
   if (MS.mode === 'move'){ p.id = MS.id; p.move = true; }
   else {
-    Object.assign(p, {kind:MS.kind, rate:Math.max(0, Math.round(Number(g('mRate').value)||0)), lessons:MS.lessons, note:g('mNote').value.trim(), locked:g('mLock').checked});
+    Object.assign(p, {kind:MS.kind, lessons:MS.lessons, note:g('mNote').value.trim()});
+    if (isAdmin()) Object.assign(p, {rate:Math.max(0, Math.round(Number(g('mRate').value)||0)), locked:g('mLock').checked});
     if (MS.id) p.id = MS.id; else { p.repeat = Number(g('mRep').value)||0; if (MS.kind === 'ca_nhan') p.pre_ids = MS.pre; }
   }
   await act('session_save', p, MS.mode === 'move' ? 'Đã chuyển buổi' : 'Đã lưu buổi học');
@@ -754,7 +773,7 @@ async function delSession(id){
 let EX = null;
 function viewExpenses(){
   const me = meId();
-  const act_ = D.members.filter(m => m.active);
+  const act_ = payers().filter(m => m.active);
   if (!EX) EX = {split: act_.map(m => m.id)};
   const list = D.expenses.filter(e => inPeriod(e.day, F.exp)).slice().reverse();
   const total = list.reduce((a,e) => a + e.amount, 0);
@@ -777,7 +796,7 @@ function viewExpenses(){
     ${list.map(e => { const k = e.split_ids.length, can = isAdmin();
       return `<tr><td class="stk"><b>${ddmm(e.day)}</b><small class="hint">/${e.day.slice(0,4)}</small>${e.locked?' 🔒':''}</td><td style="min-width:200px"><b>${esc(e.title)}</b></td>
       <td class="r money"><b>${vndS(e.amount)}</b></td><td>${e.payer_id ? chip(e.payer_id) : '<span class="hint">—</span>'}</td>
-      <td><div class="chips" style="max-width:340px">${k === D.members.filter(m=>m.active).length && k > 2 ? '<span class="badge b-nhom">Cả nhóm (' + k + ')</span>' : e.split_ids.map(chip).join('')}</div></td>
+      <td><div class="chips" style="max-width:340px">${k === payers().filter(m=>m.active).length && k > 2 ? '<span class="badge b-nhom">Cả nhóm (' + k + ')</span>' : e.split_ids.map(chip).join('')}</div></td>
       <td class="r money">${vndS(k ? e.amount / k : 0)}</td><td class="hint" style="min-width:120px">${esc(e.note)}</td>
       <td><div class="ctl">${can ? `<button class="icon-btn" title="Sửa" onclick="expenseModal(${e.id})">✎</button><button class="icon-btn" title="Xoá" onclick="delExpense(${e.id})">🗑</button>` : ''}
         ${isAdmin() ? `<button class="icon-btn" title="${e.locked?'Mở chốt':'Chốt (người ghi không sửa được nữa)'}" onclick="act('expense_lock',{id:${e.id},locked:${!e.locked}})">${e.locked?'🔓':'🔒'}</button>` : ''}</div></td></tr>`; }).join('')}
@@ -806,7 +825,7 @@ async function addExpense(){
 let EM = null;
 function expenseModal(id){
   const e = D.expenses.find(x => x.id === id); EM = {id, split: e.split_ids.slice()};
-  const mem = D.members.filter(m => m.active || e.split_ids.includes(m.id) || e.payer_id === m.id);
+  const mem = payers().filter(m => m.active || e.split_ids.includes(m.id) || e.payer_id === m.id);
   openDlg('Sửa khoản chi chung', `
     <div class="grid2"><div class="fld"><label>Ngày</label><input class="inp" type="date" id="xDay" value="${e.day}"></div>
       <div class="fld"><label>Số tiền (đ)</label><input class="inp" type="number" min="0" step="1000" id="xAmt" value="${e.amount}"></div></div>
@@ -831,7 +850,7 @@ async function delExpense(id){
 /* ---------------- Sheet 6: Tổng hợp ---------------- */
 function viewSummary(){
   const P = ledger(F.sum), A = ledger('all');
-  const mem = D.members.filter(m => m.active || A.L[m.id].total || A.L[m.id].paid || A.L[m.id].ung);
+  const mem = payers().filter(m => m.active || A.L[m.id].total || A.L[m.id].paid || A.L[m.id].ung);
   const sum = k => mem.reduce((a,m) => a + P.L[m.id][k], 0);
   const sumA = k => mem.reduce((a,m) => a + A.L[m.id][k], 0);
   const coachDue = A.coach - A.coachPaid;
@@ -892,7 +911,7 @@ function viewPayments(){
 function payModal(kind, mid, suggest, id){
   const p = id ? D.payments.find(x => x.id === id) : {day:D.today, amount:suggest||'', note:'', member_id:mid};
   openDlg(kind === 'thu' ? 'Ghi nhận thành viên đã nộp' : 'Ghi nhận đã chuyển tiền cho thầy', `
-    ${kind === 'thu' ? `<div class="fld"><label>Thành viên</label><select class="sel" id="pMem">${D.members.map(m => `<option value="${m.id}"${m.id===p.member_id?' selected':''}>${esc(m.name)}</option>`).join('')}</select></div>` : ''}
+    ${kind === 'thu' ? `<div class="fld"><label>Thành viên</label><select class="sel" id="pMem">${payers().map(m => `<option value="${m.id}"${m.id===p.member_id?' selected':''}>${esc(m.name)}</option>`).join('')}</select></div>` : ''}
     <div class="grid2"><div class="fld"><label>Ngày</label><input class="inp" type="date" id="pDay" value="${p.day}"></div>
       <div class="fld"><label>Số tiền (đ)</label><input class="inp" type="number" min="0" step="1000" id="pAmt" value="${p.amount}"></div></div>
     <div class="fld"><label>Ghi chú</label><input class="inp" id="pNote" value="${esc(p.note)}" placeholder="${kind==='thu'?'VD: chuyển khoản tháng 12':'VD: chuyển khoản tháng 12 cho thầy'}"></div>`,
@@ -922,9 +941,11 @@ function viewSettings(){
   </div>
 
   <div class="card"><h2>👭 Thành viên & màu</h2>
-    <div class="tbl-wrap" style="margin:6px 0"><table class="grid"><thead><tr><th class="stk">Màu</th><th>Tên</th><th>Thứ tự</th><th>Đang học</th><th></th></tr></thead><tbody>
+    <div class="tbl-wrap" style="margin:6px 0"><table class="grid"><thead><tr><th class="stk">Màu</th><th>Tên</th><th>Vai trò</th><th>Mật khẩu đăng nhập</th><th>Thứ tự</th><th>Đang học</th><th></th></tr></thead><tbody>
     ${D.members.map(m => `<tr><td class="stk mcell" style="${cvar(m)}"><input type="color" id="mc${m.id}" value="${m.color}" style="width:46px;height:36px;border:0;background:none"></td>
-      <td><input class="inp" id="mn${m.id}" value="${esc(m.name)}" style="width:180px"></td>
+      <td><input class="inp" id="mn${m.id}" value="${esc(m.name)}" style="width:160px"></td>
+      <td><select class="sel" id="mr${m.id}"><option value="member"${m.role!=='coach'?' selected':''}>Thành viên</option><option value="coach"${m.role==='coach'?' selected':''}>Thầy</option></select></td>
+      <td><input class="inp" type="text" id="mp${m.id}" autocomplete="off" placeholder="${m.has_pw ? 'Đã có · gõ để đổi' : 'Chưa có · đặt mới'}" style="width:170px"></td>
       <td><input class="inp" type="number" id="ms${m.id}" value="${m.sort}" style="width:80px"></td>
       <td class="c"><input type="checkbox" id="ma${m.id}" ${m.active?'checked':''} style="width:22px;height:22px;accent-color:var(--brand)"></td>
       <td><div class="ctl"><button class="btn sm" onclick="saveMember(${m.id})">Lưu</button><button class="btn sm danger" onclick="delMember(${m.id})">Xoá</button></div></td></tr>`).join('')}
@@ -932,7 +953,7 @@ function viewSettings(){
     <div class="form-row"><div class="fld"><label>Tên thành viên mới</label><input class="inp" id="newName" placeholder="VD: Chị Mai"></div>
       <div class="fld"><label>Màu</label><input type="color" id="newColor" value="${PALETTE.find(c => !D.members.some(m => m.color.toLowerCase() === c.toLowerCase())) || '#546E7A'}" style="width:60px;height:44px;border:0;background:none"></div>
       <button class="btn green" onclick="addMember()">+ Thêm thành viên</button></div>
-    <p class="hint">Bỏ tick “Đang học” để ẩn người nghỉ khỏi cột mới (dữ liệu cũ vẫn giữ). Xoá: nếu người đó đã có tick hoặc tiền, hệ thống chỉ ẩn chứ không xoá dữ liệu.</p>
+    <p class="hint">Mỗi người (kể cả thầy) đăng nhập bằng tên + mật khẩu riêng để tự tick và đặt lịch nhóm. Gõ mật khẩu rồi bấm Lưu, sau đó báo riêng cho từng người. Tài khoản vai trò “Thầy” chỉ xem và đặt/đổi/huỷ lịch, không tick, không tính tiền. Bỏ tick “Đang học” để ẩn người nghỉ khỏi cột mới (dữ liệu cũ vẫn giữ). Xoá: nếu người đó đã có tick hoặc tiền, hệ thống chỉ ẩn chứ không xoá dữ liệu.</p>
   </div>
 
   <div class="card"><h2>📘 Giáo án</h2>
@@ -965,7 +986,9 @@ async function saveLessons(){
 }
 async function saveMember(id){
   const g = i => document.getElementById(i);
-  await act('member_save', {id, name:g('mn'+id).value, color:g('mc'+id).value, sort:Number(g('ms'+id).value)||0, active:g('ma'+id).checked}, 'Đã lưu thành viên');
+  const pw = g('mp'+id).value.trim();
+  if (pw && pw.length < 4) return toast('Mật khẩu cần ít nhất 4 ký tự.', true);
+  await act('member_save', {id, name:g('mn'+id).value, color:g('mc'+id).value, sort:Number(g('ms'+id).value)||0, active:g('ma'+id).checked, role:g('mr'+id).value, pw}, pw ? 'Đã lưu và đặt mật khẩu' : 'Đã lưu thành viên');
 }
 async function addMember(){
   const n = document.getElementById('newName').value.trim(); if (!n) return toast('Nhập tên thành viên.', true);
@@ -979,7 +1002,7 @@ async function changePw(){
   await act('change_pw', {pw:a}, 'Đã đổi mật khẩu');
   document.getElementById('np1').value = document.getElementById('np2').value = '';
 }
-async function logout(){ try { await api('logout'); } catch(e){} TOK = ''; localStorage.removeItem(LS.tok); await load(); toast('Đã đăng xuất admin'); }
+async function logout(){ try { await api('logout'); } catch(e){} TOK = ''; localStorage.removeItem(LS.tok); await load(); toast('Đã đăng xuất'); }
 
 /* ---------------- Modal chung ---------------- */
 function openDlg(title, body, foot){
@@ -988,13 +1011,26 @@ function openDlg(title, body, foot){
   if (!d.open) d.showModal();
 }
 function closeDlg(){ const d = $('#dlg'); if (d.open) d.close(); }
-function whoModal(){
-  openDlg('Bạn là ai?', `<p class="hint" style="margin:0">Chọn tên để tự tick buổi mình tham gia và ghi khoản chi. Máy này sẽ nhớ lựa chọn.</p>
-    <div class="who-grid">${D.members.filter(m => m.active).map(m => `<button style="${cvar(m)}" aria-pressed="${meId()===m.id}" onclick="setMe('${m.id}')"><span class="dot" style="--c:${m.color};outline:2px solid #fff"></span>${esc(m.name)}</button>`).join('')}</div>`,
-    `<button class="btn ghost" onclick="setMe('view')">Tôi chỉ xem</button>`);
-}
-function setMe(v){ ME = v; localStorage.setItem(LS.me, v); closeDlg(); render(); if (v !== 'view') toast('Xin chào ' + M(v).name + '!'); }
+let LG = null;
 function loginModal(){
+  LG = null;
+  const ppl = D.members.filter(m => m.active);
+  openDlg('Đăng nhập', `<p class="hint" style="margin:0">Chọn tên của bạn rồi nhập mật khẩu (admin cấp).</p>
+    <div class="who-grid">${ppl.map(m => `<button style="${cvar(m)}" aria-pressed="false" onclick="LG=${m.id};document.querySelectorAll('.who-grid button').forEach(b=>b.setAttribute('aria-pressed',b===this));document.getElementById('u1').focus()"><span class="dot" style="--c:${m.color};outline:2px solid #fff"></span>${esc(m.name)}</button>`).join('')}</div>
+    <div class="fld"><label>Mật khẩu</label><input class="inp" type="password" id="u1" autocomplete="current-password" onkeydown="if(event.key==='Enter')doUserLogin()"></div>`,
+    `<button class="btn ghost" onclick="adminLoginModal()">🔑 Admin</button><div style="flex:1"></div><button class="btn ghost" onclick="closeDlg()">Đóng</button><button class="btn" onclick="doUserLogin()">Đăng nhập</button>`);
+}
+async function doUserLogin(){
+  if (!LG) return toast('Chọn tên của bạn.', true);
+  try { const r = await api('login_user', {mid:LG, pw:document.getElementById('u1').value}); TOK = r.token; localStorage.setItem(LS.tok, TOK); closeDlg(); await load(); toast('Xin chào ' + M(LG).name + '!'); } catch(e){ toast(e.message, true); }
+}
+function myModal(){
+  const me = M(meId());
+  openDlg('Tài khoản của ' + me.name, `<div class="fld"><label>Đổi mật khẩu (ít nhất 4 ký tự)</label><input class="inp" type="password" id="my1" autocomplete="new-password"></div>`,
+    `<button class="btn danger" onclick="closeDlg();logout()">Đăng xuất</button><div style="flex:1"></div><button class="btn ghost" onclick="closeDlg()">Đóng</button><button class="btn" onclick="myPw()">Đổi mật khẩu</button>`);
+}
+async function myPw(){ const v = document.getElementById('my1').value; if (v.length < 4) return toast('Mật khẩu cần ít nhất 4 ký tự.', true); try { await api('my_pw', {pw:v}); closeDlg(); toast('Đã đổi mật khẩu'); } catch(e){ toast(e.message, true); } }
+function adminLoginModal(){
   if (!D.has_admin){
     openDlg('Tạo mật khẩu admin (lần đầu)', `<p class="hint" style="margin:0">Chưa có admin. Người tạo mật khẩu đầu tiên sẽ là admin. Mật khẩu từ 6 ký tự, dùng chung cho các admin.</p>
       <div class="fld"><label>Mật khẩu</label><input class="inp" type="password" id="a1" autocomplete="new-password"></div>
